@@ -107,154 +107,40 @@ $env:ONERAG_API_URL = "http://127.0.0.1:8000/api"
 
 ## 评测基线
 
-数据集使用 JSONL，每行一个样本，存于 `data/evaluations/datasets/<name>.jsonl`：
+评测用于在固定数据集上比较检索配置、回答质量和延迟。数据集使用 JSONL，每行一个样本，存放于 `data/evaluations/datasets/<name>.jsonl`：
 
 ```json
-{"sample_id": "q_001", "document_id": "doc_xxx", "question": "全年销售收入是多少？", "answer": "578 亿元", "evidence": [{"page_start": 6, "page_end": 6, "text": "全年销售收入为人民币 578 亿元"}], "question_type": "detail"}
+{"sample_id": "sample_001", "document_id": "doc_xxx", "question": "示例问题是什么？", "answer": "示例答案", "evidence": [{"page_start": 6, "page_end": 6, "text": "示例证据"}], "question_type": "detail"}
 ```
 
-页面支持手动录入或导入 UTF-8 JSONL（上限 5 MB）；同一数据集内 `sample_id` 重复会被拒绝。评测在后台执行，运行记录和逐样本结果写入 SQLite，包含 `config_hash`、模型名称、解析器/切片参数、功能开关和文档索引快照。
+### 操作步骤
 
-评测答案由 `models.chat` 生成，Answer Relevance / Faithfulness 由独立的 `models.judge` 评审；默认 Judge 为 `cs-deepseek-v4-pro-0813`，温度 `0.0`。Judge 配置参与评测 `config_hash`，但不进入普通问答哈希；更换 Judge 不需要重建索引，也不会改变普通问答模型。
-
-`baseline-v1`（2026-10-21，6 条样本，Top-K=8，全部扩展关闭，`qwen-plus` + `text-embedding-v4`）：
-
-| 指标 | 值 |
-|---|---|
-| Recall@K | 0.667 |
-| MRR | 0.431 |
-| Citation Precision | 0.479 |
-| Answer Relevance | 0.750 |
-| Faithfulness | 0.833 |
-| 总延迟 P50 / P95 | 4653 / 11590 ms |
-
-基线中 q_003、q_004 的证据页未进入 Top-8，说明纯 Dense 仍有短事实漏召回；q_006 因模型输出不存在的引用编号触发“展示全部来源”回退，引用精度偏低。详细定义和逐样本结果可在评测页面查看。
-
-### `eval-30` 数据集
-
-`eval-30` 是覆盖两份已解析 PDF 的 30 条评测集，存于 `data/evaluations/datasets/eval-30.jsonl`，当前数据集哈希为 `c7c5693e89ec67265dcc1bd6529340b0fac7597c5c1c65eaec30e41265c050d2`。
-
-构建原则：
-
-- 两份文档合并为一个数据集，而不是各建一份；每条样本用 `document_id` 限定检索范围，版本对比只需维护一套基线；
-- 样本量按文档规模分配（222 页 vs 9 页），同时为小文档保留足够的题型覆盖；
-- 覆盖四类 `question_type`：`detail` 单点事实、`broad` 章节级归纳、`table` 表格查值、`cross_section` 跨页/跨章节对比或计算。
-
-| 文档 | 页数 | 样本 | detail | broad | table | cross_section |
-|---|---|---|---|---|---|---|
-| 中芯国际 2024 年年度报告 | 222 | 24 | 10 | 4 | 6 | 4 |
-| 浦发西安分行个金客户经理考核办法 | 9 | 6 | 3 | 1 | 1 | 1 |
-| 合计 | 231 | 30 | 13 | 5 | 7 | 5 |
-
-标注流程：
-
-1. 以 `data/parsed/<document_id>/parsed.json` 为准，先按 `section_path`、`block_type`、`page_no`（已对齐 PDF 页码）整理章节大纲；
-2. 按题型选取候选章节：事实题命中正文块，表格题命中 `table` 块，跨章节题组合多个章节或多个页码；
-3. 抽取目标页的正文与表格，逐项核对数字、单位、口径后再写问题和参考答案；
-4. 证据按实际出处标注 `page_start` / `page_end` 和原文片段；跨页题拆成多条 `evidence`，不使用一个覆盖多页的宽区间；
-5. 原始 `data/mineru_work/` 与 PDF 仅在表格结构或 OCR 存疑时复核，不作为主要标注来源。
-
-校验方式：用 `load_dataset` / `dataset_hash` 加载，确认样本数为 30、`sample_id` 与问题均唯一、证据页码落在文档 `page_count` 内且对应页存在；同时确认两份文档均为 `ready` 且已用 `text-embedding-v4` 建索引。本次校验无结构错误。
-
-运行方式：在前端“评测基线”页选择 `eval-30`（Top-K 默认 8，可勾选 BM25、small-to-big 与向量重排），或调用 `POST /api/evaluations/run`：
+1. 解析文档并完成切片、Embedding 和索引。
+2. 按统一格式录入或导入评测集，确保 `sample_id` 唯一，证据页码与原文对应。
+3. 选择基线配置和候选配置，按需开启 BM25、small-to-big、重排、表格/图片增强。
+4. 在“评测基线”页面提交运行，或调用 `POST /api/evaluations/run`：
 
 ```json
-{"dataset_name": "eval-30", "retrieval_k": 8, "options": {"enable_bm25": true, "enable_small_to_big": true, "enable_rerank": true}}
+{"dataset_name": "your-dataset", "retrieval_k": 8, "options": {"enable_bm25": true, "enable_small_to_big": true, "enable_rerank": true}}
 ```
 
-首轮评测（2026-10-24，`qwen-flash` + `text-embedding-v4`，30/30 成功）：
+5. 对比 Recall@K、MRR、Citation Precision、Answer Relevance、Faithfulness 和 P50/P95 延迟，并逐样本检查检索轨迹、回答、引用与评审理由。
+6. 切换模型、索引或切片参数后，使用相同数据集重新评测，不直接比较不同口径的结果。
 
-| 指标 | Dense 基线 `eval_ad14848e351d44cd` | BM25 混合 `eval_1177a2b82e8343be` | 变化 |
-|---|---|---|---|
-| Recall@K | 0.622 | 0.717 | +0.094 |
-| MRR | 0.521 | 0.647 | +0.126 |
-| Citation Precision | 0.532 | 0.628 | +0.096 |
-| Answer Relevance | 0.693 | 0.863 | +0.170 |
-| Faithfulness | 0.732 | 0.860 | +0.128 |
-| 总延迟 P50 / P95 | 2952 / 5351 ms | 2695 / 5509 ms | -257 / +158 ms |
+### 结果判读
 
-BM25 运行的配置快照记录 `retrieval_runtime = {"bm25_used": true, "channels": {"dense": 32, "bm25": 32, "fused": 8}}`，逐样本结果保存三路召回轨迹；检索 P50 为 186.5 ms。检索与引用指标提升来自关键词召回补齐，Answer Relevance / Faithfulness 同时受生成模型波动影响，解读时应以 Recall@K、MRR、Citation Precision 为主并回看逐样本理由。
+- Recall@K 和 MRR 用于判断目标证据是否进入召回结果及其排名。
+- Citation Precision 用于判断回答引用是否准确；Answer Relevance 和 Faithfulness 由独立 Judge 评审。
+- 延迟需要结合检索、重排、增强、生成和评审分段查看，避免只比较总耗时。
+- 每次运行都会保存配置快照和逐样本结果，版本对比应确保索引口径与功能开关一致。
 
-Phase 4 对比（BM25 基线 `eval_1177a2b82e8343be` → + small-to-big `eval_3e13c752eda14df0`，配置哈希 `38b28418…`，30/30 成功）：
+### 最终结论
 
-| 指标 | BM25 基线 | + small-to-big | 变化 |
-|---|---|---|---|
-| Recall@K | 0.717 | 0.717 | 0 |
-| MRR | 0.647 | 0.647 | 0 |
-| Citation Precision | 0.628 | 0.639 | +0.011 |
-| Answer Relevance | 0.863 | 0.863 | 0 |
-| Faithfulness | 0.860 | 0.837 | -0.023 |
-| 总延迟 P50 / P95 | 2695 / 5509 ms | 3222 / 5980 ms | +527 / +471 ms |
-
-small-to-big 不改变召回结果，因此 Recall@K / MRR 按设计保持不变；变化集中在引用与生成。按题型拆分（Citation Precision / Answer Relevance / Faithfulness）：
-
-| 类型 | 样本 | BM25 基线 | + small-to-big |
-|---|---|---|---|
-| broad 宏观归纳 | 5 | 0.400 / 0.960 / 0.920 | 0.533 / 0.980 / 0.970 |
-| detail 单点事实 | 13 | 0.654 / 0.946 / 0.923 | 0.577 / 0.946 / 0.908 |
-| table 表格查值 | 7 | 0.607 / 0.657 / 0.786 | 0.643 / 0.714 / 0.714 |
-| cross_section 跨章节 | 5 | 0.817 / 0.840 / 0.740 | 0.900 / 0.740 / 0.690 |
-
-宏观与跨章节题的引用精度提升最明显；细节题下降，主要因为父片段会把同章节的相邻无关段落带入上下文，模型选择了范围更宽或相邻但不精确的引用页。逐样本 `retrieval_trace.small_to_big` 记录每个父片段的页码、章节、字符数、命中子片段及排名，评测页的“上下文扩展（父片段）”表可直接回看。
-
-Phase 5 对比（BM25 基线 `eval_79f048dddd074150` → + rerank `eval_b9cc0e7ac3f44dba`，`qwen-max` + `text-embedding-v4` + `qwen3-rerank`，Top-K=8，候选池 32，30/30 成功）：
-
-| 指标 | BM25 基线 | + rerank | 变化 |
-|---|---|---|---|
-| Recall@K | 0.742 | 0.831 | +0.089 |
-| MRR | 0.701 | 0.733 | +0.032 |
-| Citation Precision | 0.717 | 0.756 | +0.039 |
-| Answer Relevance | 0.880 | 0.940 | +0.060 |
-| Faithfulness | 0.950 | 0.937 | -0.013 |
-| 总延迟 P50 / P95 | 5475 / 14549 ms | 5969 / 11651 ms | +495 / -2898 ms |
-| 检索 P50 / P95 | 211 / 516 ms | 464 / 671 ms | +253 / +155 ms |
-| 重排 P50 / P95 | — | 264 / 315 ms | — |
-
-重排运行快照记录 `retrieval_runtime.rerank = {"used": true, "candidates": 32, "returned": 8, "latency_ms": 259}`，逐样本 `retrieval_trace.rerank` 保存候选、重排前后排名与分数。候选池与基线相同（融合后 32 条），重排本身约 260 ms，基本解释了检索 P50 的增量。
-
-按题型拆分（Recall@K / MRR / Citation Precision）：
-
-| 类型 | 样本 | BM25 基线 | + rerank |
-|---|---|---|---|
-| broad 宏观归纳 | 5 | 0.600 / 0.600 / 0.433 | 0.733 / 0.800 / 0.533 |
-| detail 单点事实 | 13 | 0.615 / 0.503 / 0.564 | 0.769 / 0.718 / 0.615 |
-| table 表格查值 | 7 | 1.000 / 1.000 / 1.000 | 1.000 / 0.595 / 1.000 |
-| cross_section 跨章节 | 5 | 0.850 / 0.900 / 1.000 | 0.850 / 0.900 / 1.000 |
-
-提升集中在 broad 与 detail；表格题 Recall 已饱和，但 MRR 下降，说明 `qwen3-rerank` 会把正确表格切片在 Top-8 内后移。Faithfulness 的小幅下降与生成模型波动有关，引用与召回指标提升更稳定。
-
-索引口径说明：Phase 5 前表格切片的 Embedding 文本已改为携带文档与章节上下文，索引签名从 `6c1ae422…` 变为 `4d64daa3…`，因此本表两臂都在当前索引上重跑，不能与 Phase 3/4 的旧索引结果直接横比。首次用 `qwen-flash` 运行重排评测时 DashScope 免费额度耗尽（`eval_26a8c0a8cc694f12`，30 条中 10 条失败），仅留档；两臂最终均改用 `qwen-max`，Phase 5 内部两臂可比，但与 Phase 3/4 的 `qwen-flash` 表格不可横比。
-
-当前 30 条样本全部为有答案的正面问题，未覆盖无答案/错误前提和多文档选择；证据覆盖中芯国际年报 21/222 页（最大引用第 111 页），第十节财务报告（第 113 页起）尚未覆盖，后续扩充样本时应优先补齐。
-
-#### Phase 6 对比：表格/图片增强
-
-两张运行都在 chunker v4 索引上执行（`index_signature=ece8a3c4…`，`qwen-max` + `text-embedding-v4` + `qwen3-rerank`，Top-K=8，BM25 + rerank 开启、small-to-big 关闭），仅候选组额外开启表格与图片增强，30/30 成功：
-
-| 指标 | v4 控制组 `eval_78896dc4` | + 表格/图片增强 `eval_d685f4cc` | 变化 |
-|---|---|---|---|
-| Recall@K | 0.789 | 0.789 | 0.000 |
-| MRR | 0.711 | 0.711 | 0.000 |
-| Citation Precision | 0.739 | 0.739 | 0.000 |
-| Answer Relevance | 0.925 | 0.940 | +0.015 |
-| Faithfulness | 0.943 | 0.953 | +0.010 |
-| 总延迟 P50 / P95 | 6794 / 10399 ms | 5781 / 10081 ms | -1013 / -318 ms |
-| 检索 P50 / P95 | 476 / 668 ms | 456 / 674 ms | -20 / +6 ms |
-
-按题型拆分（Recall@K / MRR / Citation Precision / Answer Relevance / Faithfulness）：
-
-| 类型 | 样本 | v4 控制组 | + 表格/图片增强 |
-|---|---|---|---|
-| broad 宏观归纳 | 5 | 0.733 / 0.800 / 0.533 / 0.740 / 0.800 | 同左 |
-| detail 单点事实 | 13 | 0.692 / 0.641 / 0.615 / 1.000 / 1.000 | 同左 |
-| table 表格查值 | 7 | 1.000 / 0.643 / 1.000 / 1.000 / 1.000 | 同左 |
-| cross_section 跨章节 | 5 | 0.800 / 0.900 / 0.900 / 0.810 / 0.860 | 0.800 / 0.900 / 0.900 / 0.900 / 0.920 |
-
-召回/重排指标逐位相同，因为增强发生在重排与截断之后，只替换上下文正文；控制组 20 条表格引用均为纯文本，候选组返回 19 条结构化表格引用（含表头、行、Markdown、标题与脚注）。表格题两臂均已满分，提升集中在 cross_section；样本量仅 30 条，生成与评审波动不可忽略，不宜把小幅提升全部归因于增强。总延迟下降主要来自生成/评审波动，检索 P50 基本持平。
-
-`eval-30` 没有图片说明或图表数值题：运行快照记录 `table_enhancement={"used": true, "tables": 6}`，首个样本 `image_enhancement={"used": false, "candidates": 0}`。图片增强目前由单元/集成测试和真实视觉模型调用验证（对年报插图返回 686 字描述），量化评测待补充图片/图表题。图表使用独立 `chart` 类型和数值提取提示词，但复用图片增强开关与缓存；运行时 `image_enhancement.details` 会逐条列出实际找到的图片/图表切片及描述来源。
-
-与 Phase 5 不可横比：chunker v4 让表格/图片独立成片并改变嵌入文本，索引签名从 `4d64daa3…` 变为 `ece8a3c4…`；相对 Phase 5，控制组 Recall 0.831→0.789、表格 MRR 1.000→0.643，属于切片口径变化，而非增强导致。
+- BM25 混合检索相比纯 Dense 能补齐关键词召回，提升整体召回效果。
+- 重排进一步提升召回与 MRR，但会增加延迟，部分表格切片的排序可能下降。
+- small-to-big 不改变召回结果，主要影响引用和生成；跨章节问题可能受益，但也可能带入相邻无关内容。
+- 表格/图片增强发生在重排之后，不改变检索指标，主要改善上下文表达与引用展示。
+- 生成模型和 Judge 都存在波动，小幅指标变化应结合逐样本结果判断，不能单独归因于某一项功能。
 
 ## 接口
 
@@ -318,11 +204,11 @@ data/
 - BM25 不可用时后端自动回退 Dense，并在快照 `retrieval_runtime.bm25_error` 中记录原因；
 - BM25 使用 jieba search 模式分词，未加载自定义词典，领域术语可能被切分；RRF 固定 `rrf_k=60`，候选数为 Top-K×4（上限 100），未做分数归一化；
 - 重排依赖 OpenAI 兼容 `/rerank` 端点（默认模型 `qwen3-rerank`）；调用失败或未配置时回退原召回顺序，原因写入 `retrieval_runtime.rerank.error`；候选数为最终 Top-K×4（上限 100），单条候选文本截断 2000 字符；
-- 重排返回的 `relevance_score` 与 RRF 分数不同量纲，只用于重排后的排序，不能与召回分数直接比较；eval-30 中重排使检索 P50 增加约 250 ms（其中重排约 260 ms），表格题的正确切片可能被后移（MRR 1.000→0.595）；
-- 模型费用与额度由当前 OpenAI 兼容供应商决定；Phase 5 历史评测曾受 DashScope 免费额度影响，切换模型或重跑评测前需确认目标供应商的可用额度；
+- 重排返回的 `relevance_score` 与 RRF 分数不同量纲，只用于重排后的排序，不能与召回分数直接比较；重排会增加检索延迟，部分表格题的正确切片可能被后移；
+- 模型费用与额度由当前 OpenAI 兼容供应商决定；切换模型或重跑评测前需确认目标供应商的可用额度；
 - 已索引文档的 BM25 缺失或过期时会在首次查询中惰性重建，导入时构建失败不会中断 Dense 索引，但会推迟到查询时补建；
 - 索引变更后不会自动重建，需要用户在文档页触发重新索引。
-- small-to-big 的父片段在查询期从所选文档的全部切片重新构建，文档很大时会增加检索耗时（eval-30 检索 P50 +60 ms）；分组只按顶层章节与固定 1500 字符预算，不识别语义边界，解析顺序中交错的表格/附录可能被并入同一父片段；
+- small-to-big 的父片段在查询期从所选文档的全部切片重新构建，文档很大时会增加检索耗时；分组只按顶层章节与固定 1500 字符预算，不识别语义边界，解析顺序中交错的表格/附录可能被并入同一父片段；
 - 扩展引用的页码使用父片段范围，粒度比子片段粗；命中子片段 ID 保存在 `chunk_ids` 中，便于后续在页面展开子片段页码；
 - 评测的检索/引用指标按“页码区间相交”判定，粒度到页而非切片；`evidence` 列表按联合必需证据处理，同一事实的替代页不重复标注，当前数据模型不支持“替代来源/证据组”；表格证据保留页码定位，`text` 为便于阅读的转述，不是逐字引文；LLM 评审为单次打分存在波动，跨版本比较时应结合逐样本理由；
-- 纯 Dense 检索在 baseline-v1 中出现短事实漏召回（q_003、q_004），无效引用编号会触发展示全部来源的保守回退（q_006）。
+- 纯 Dense 检索可能漏掉短事实答案；无效引用编号会触发展示全部来源的保守回退。
