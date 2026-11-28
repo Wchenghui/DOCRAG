@@ -1,0 +1,23 @@
+.env
+config/config.yaml
+__pycache__/
+*.pyc
+.streamlit/
+.pytest_cache/
+.venv/
+test_pdf/
+data/uploads/*
+data/parsed/*
+data/indexes/*
+data/evaluations/*
+data/cache/
+data/mineru_work/
+data/*.db
+# MinerU 本地服务的运行时缓存（在项目根目录启动时生成）
+.mineru-service.lock
+/blobs/
+data/*.db-*
+/SPEC.md
+/docs/
+/backend/uv.lock
+/_cnnic57_visual_blocks.txt

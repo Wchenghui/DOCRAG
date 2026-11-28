@@ -1,0 +1,20 @@
+fastapi>=0.115
+uvicorn[standard]>=0.30
+python-multipart>=0.0.9
+PyYAML>=6.0
+pydantic>=2.8
+python-dotenv>=1.0
+SQLAlchemy>=2.0
+requests>=2.32
+httpx>=0.27
+# OpenAI 兼容协议（agicto/dashscope compatible-mode/gemini openai 端点共用）；
+# rerank 端点 SDK 不含，由 app/models/rerank/openai.py 用 httpx 手写
+openai>=1.51,<2
+faiss-cpu>=1.8
+# Streamlit 的 st.dataframe 依赖 pyarrow，而 pyarrow 26 要求 NumPy >= 2.0
+numpy>=2.0,<3
+PyMuPDF>=1.24
+# Phase 3：中文分词与 BM25（BM25L）
+jieba>=0.42
+rank-bm25>=0.2
+pytest>=8.0

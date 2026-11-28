@@ -1,0 +1,31 @@
+# providers：模型供应商注册表。接入 OpenAI / Gemini / DashScope 兼容端点时在此加条目，
+# 然后把 models 下对应能力的 provider 改成条目名即可，无需改代码。
+providers:
+  agicto:
+    base_url: https://api.agicto.cn/v1
+    api_key_env: AGI_API_KEY
+
+parser:
+  provider: mineru
+  mode: local
+  fallback_enabled: false
+
+models:
+  embedding:
+    provider: agicto
+    name: text-embedding-v4
+    dimension: 1024
+  chat:
+    provider: agicto
+    name: qwen3.8-flash
+    temperature: 0.1
+  judge:
+    provider: agicto
+    name: cs-deepseek-v4-pro-0813
+    temperature: 0.0
+  reranker:
+    provider: agicto
+    name: qwen3-rerank
+  vision:
+    provider: agicto
+    name: qwen3-vl-plus
