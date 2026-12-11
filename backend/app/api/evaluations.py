@@ -66,6 +66,7 @@ def create_evaluation_dataset(
 @router.post("/datasets/import", response_model=EvaluationDatasetInfo, status_code=201)
 async def import_evaluation_dataset(
     settings: SettingsDep,
+    db: DbDep,
     file: UploadFile = File(...),
     name: str = Form(...),
     append: bool = Form(True),
@@ -87,6 +88,25 @@ async def import_evaluation_dataset(
         ) from exc
     try:
         samples = parse_dataset_text(text)
+    except ValueError as exc:
+        raise _invalid_dataset(exc) from exc
+
+    # document_id 是上传时生成的随机 ID，换环境后必然失效；导入时就拦住，
+    # 避免等到提交评测才报“部分文档不存在”。
+    missing = [
+        document_id
+        for document_id in dict.fromkeys(sample.document_id for sample in samples)
+        if repository.get_document(db, document_id) is None
+    ]
+    if missing:
+        raise AppError(
+            f"导入样本引用的文档不存在：{'、'.join(missing)}",
+            code="invalid_dataset",
+            status_code=400,
+            details={"document_ids": missing},
+        )
+
+    try:
         summary = save_dataset(settings, name, samples, append=append)
     except ValueError as exc:
         raise _invalid_dataset(exc) from exc

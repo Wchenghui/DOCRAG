@@ -85,6 +85,7 @@ def _create_run(client: TestClient, dataset_name: str, name: str):
 def test_dataset_create_list_get_and_import(test_settings) -> None:
     app = create_app(test_settings, _services(test_settings))
     with TestClient(app) as client:
+        document = _upload_and_wait(client)
         created = _create_dataset(
             client, "金融问答", [_sample("doc_demo")]
         )
@@ -102,7 +103,9 @@ def test_dataset_create_list_get_and_import(test_settings) -> None:
         assert detail.status_code == 200
         assert detail.json()["samples"][0]["sample_id"] == "q_001"
 
-        jsonl = json.dumps(_sample("doc_demo", sample_id="q_002"), ensure_ascii=False)
+        jsonl = json.dumps(
+            _sample(document["document_id"], sample_id="q_002"), ensure_ascii=False
+        )
         imported = client.post(
             "/api/evaluations/datasets/import",
             files={"file": ("dataset.jsonl", (jsonl + "\n").encode(), "application/jsonl")},
@@ -118,6 +121,27 @@ def test_dataset_create_list_get_and_import(test_settings) -> None:
         invalid = _create_dataset(client, "../escape", [_sample("doc_demo")])
         assert invalid.status_code == 400
         assert invalid.json()["error"]["code"] == "invalid_dataset"
+
+
+def test_dataset_import_rejects_unknown_document_id(test_settings) -> None:
+    app = create_app(test_settings, _services(test_settings))
+    with TestClient(app) as client:
+        jsonl = json.dumps(
+            _sample("doc_missing", sample_id="q_missing"), ensure_ascii=False
+        )
+        response = client.post(
+            "/api/evaluations/datasets/import",
+            files={"file": ("dataset.jsonl", (jsonl + "\n").encode(), "application/jsonl")},
+            data={"name": "导入集", "append": "true"},
+        )
+        assert response.status_code == 400, response.text
+        error = response.json()["error"]
+        assert error["code"] == "invalid_dataset"
+        assert error["details"]["document_ids"] == ["doc_missing"]
+
+        listing = client.get("/api/evaluations/datasets")
+        assert listing.status_code == 200
+        assert listing.json() == []
 
 
 def test_run_evaluation_computes_metrics_and_records_config(test_settings) -> None:
